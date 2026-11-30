@@ -1,0 +1,230 @@
+const canvas = document.querySelector("#picture");
+const sources = document.querySelector("#sources");
+const toggle = document.querySelector("#toggle");
+const status = document.querySelector("#status");
+const context = canvas.getContext("2d", {alpha: false});
+const utf8 = new TextDecoder();
+const token = location.hash.slice(1);
+history.replaceState(null, "", location.pathname);
+let socket, decoder, sets, nalWidth, active, locked, waiting, reason;
+let hasPicture = false;
+const typeButton = document.querySelector("#type");
+document.querySelector("#typing").onsubmit = event => {
+    event.preventDefault();
+    const input = document.querySelector("#text");
+    if (!hasPicture || locked || !input.value) return;
+    send(8, {text: {_0: input.value}});
+    input.value = "";
+    canvas.focus();
+};
+const held = new Map();
+const buttons = new Set();
+
+function send(kind, payload = null) {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify([kind, payload]));
+}
+
+function clearPicture() {
+    if (decoder && decoder.state !== "closed") decoder.close();
+    decoder = null;
+    waiting = true;
+    hasPicture = false;
+    typeButton.disabled = true;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+function viewport() {
+    const area = canvas.parentElement;
+    send(9, {width: Math.max(1, area.clientWidth), height: Math.max(1, area.clientHeight), fps: 60});
+}
+new ResizeObserver(viewport).observe(canvas.parentElement);
+
+function catalog(list) {
+    const selected = JSON.stringify(list.active);
+    if (selected !== active || locked !== !!list.locked) {
+        release();
+        clearPicture();
+        send(44);
+    }
+    locked = !!list.locked;
+    sources.replaceChildren(new Option("Desktop", "desktop"));
+    for (const w of list.windows) sources.add(new Option(w.appName + " · " + w.title, String(w.id)));
+    sources.value = list.active.window ? String(list.active.window._0) : "desktop";
+    sources.disabled = locked;
+    status.textContent = locked ? "Mac locked · unlock on the Mac to continue" : list.macName;
+    if (!active && list.active.none && !locked) send(6, {desktop: {}});
+    active = selected;
+}
+
+function parameters(data) {
+    clearPicture();
+    nalWidth = data[0];
+    sets = [];
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    let offset = 2;
+    for (let i = 0; i < data[1]; i++) {
+        const size = view.getUint16(offset);
+        offset += 2;
+        if (offset + size > data.length) throw Error("Invalid HEVC configuration");
+        sets.push(data.subarray(offset, offset + size));
+        offset += size;
+    }
+    if (!sets.length || nalWidth < 1 || nalWidth > 4) throw Error("Invalid HEVC configuration");
+}
+
+function frame(data, key) {
+    if (locked || !sets || (waiting && !key)) return;
+    if (!decoder) {
+        decoder = new VideoDecoder({
+            output(frame) {
+                if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+                    canvas.width = frame.displayWidth;
+                    canvas.height = frame.displayHeight;
+                }
+                context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+                frame.close();
+                hasPicture = true;
+                typeButton.disabled = locked;
+            },
+            error() { fail("HEVC decode failed. Check Chrome hardware acceleration."); }
+        });
+        decoder.configure({codec: "hev1.1.6.L153.B0", optimizeForLatency: true});
+    }
+    if (decoder.decodeQueueSize > 8) {
+        clearPicture();
+        send(44);
+        return;
+    }
+    const units = key ? [...sets] : [];
+    for (let offset = 0; offset < data.length;) {
+        if (offset + nalWidth > data.length) throw Error("Invalid HEVC frame");
+        let size = 0;
+        for (let i = 0; i < nalWidth; i++) size = size * 256 + data[offset++];
+        if (!size || offset + size > data.length) throw Error("Invalid HEVC frame");
+        units.push(data.subarray(offset, offset + size));
+        offset += size;
+    }
+    const annex = new Uint8Array(units.reduce((n, unit) => n + 4 + unit.length, 0));
+    let offset = 0;
+    for (const unit of units) {
+        annex.set([0, 0, 0, 1], offset);
+        annex.set(unit, offset + 4);
+        offset += 4 + unit.length;
+    }
+    waiting = false;
+    decoder.decode(new EncodedVideoChunk({type: key ? "key" : "delta",
+        timestamp: Math.round(performance.now() * 1000), data: annex}));
+}
+
+function fail(message) {
+    reason = message;
+    status.textContent = message;
+    socket?.close();
+}
+
+toggle.onclick = async () => {
+    if (socket) { release(); socket.close(); return; }
+    if (!token) { status.textContent = "Open the private link printed on the Mac mini."; return; }
+    toggle.disabled = true;
+    try {
+        if (!window.VideoDecoder || !(await VideoDecoder.isConfigSupported({codec: "hev1.1.6.L153.B0"})).supported) {
+            throw Error("This Chrome installation needs HEVC decoding and hardware acceleration.");
+        }
+        socket = new WebSocket("wss://" + location.host + "/session");
+        socket.binaryType = "arraybuffer";
+        active = undefined;
+        locked = true;
+        sets = null;
+        reason = "";
+        toggle.textContent = "Disconnect";
+        status.textContent = "Connecting…";
+        socket.onopen = () => { socket.send(token); viewport(); };
+        socket.onmessage = ({data}) => {
+            try {
+                const bytes = new Uint8Array(data);
+                const payload = bytes.subarray(2);
+                switch (bytes[0]) {
+                    case 0: parameters(payload); break;
+                    case 1: frame(payload, !!bytes[1]); break;
+                    case 2: catalog(JSON.parse(utf8.decode(payload))); break;
+                    case 22: fail("Session ended by Sill"); break;
+                }
+            } catch (error) { fail(error.message); }
+        };
+        socket.onclose = event => {
+            socket = null;
+            release();
+            clearPicture();
+            sources.disabled = true;
+            toggle.textContent = "Connect";
+            status.textContent = reason || event.reason || "Disconnected";
+        };
+    } catch (error) { status.textContent = error.message; }
+    finally { toggle.disabled = false; }
+};
+
+sources.onchange = () => {
+    clearPicture();
+    send(6, sources.value === "desktop" ? {desktop: {}} : {window: {_0: Number(sources.value)}});
+};
+let position = {x: 0.5, y: 0.5};
+function locate(event) {
+    const r = canvas.getBoundingClientRect();
+    const fraction = n => Math.max(0, Math.min(1, n));
+    position = {x: fraction((event.clientX - r.left) / r.width), y: fraction((event.clientY - r.top) / r.height)};
+}
+function pointer(action) { send(8, {pointer: {_0: action, ...position}}); }
+canvas.oncontextmenu = e => e.preventDefault();
+canvas.onpointerdown = e => {
+    if (!hasPicture || ![0, 2].includes(e.button)) return;
+    canvas.focus();
+    canvas.setPointerCapture(e.pointerId);
+    locate(e);
+    const button = e.button === 2 ? "right" : "left";
+    buttons.add(button);
+    pointer(button + "Down");
+};
+canvas.onpointermove = e => { if (hasPicture) { locate(e); pointer("move"); } };
+canvas.onpointerup = e => {
+    locate(e);
+    const button = e.button === 2 ? "right" : "left";
+    if (buttons.delete(button)) pointer(button + "Up");
+};
+canvas.onwheel = e => {
+    if (!hasPicture) return;
+    e.preventDefault();
+    locate(e);
+    const r = canvas.getBoundingClientRect();
+    const scale = [1, 16, r.height][e.deltaMode] || 1;
+    send(8, {scroll: {...position, dx: -e.deltaX * scale / r.width, dy: -e.deltaY * scale / r.height}});
+};
+const keys = {Enter:40, Escape:41, Backspace:42, Tab:43, Space:44, Minus:45, Equal:46,
+    BracketLeft:47, BracketRight:48, Backslash:49, Semicolon:51, Quote:52, Backquote:53,
+    Comma:54, Period:55, Slash:56, Home:74, PageUp:75, Delete:76, End:77, PageDown:78,
+    ArrowRight:79, ArrowLeft:80, ArrowDown:81, ArrowUp:82};
+for (let i = 0; i < 26; i++) keys["Key" + String.fromCharCode(65 + i)] = 4 + i;
+for (let i = 1; i <= 10; i++) keys["Digit" + i % 10] = 29 + i;
+for (let i = 1; i <= 12; i++) keys["F" + i] = 57 + i;
+function key(usage, down, modifiers) { send(8, {key: {hidUsage: usage, down, modifiers}}); }
+canvas.onkeydown = e => {
+    const usage = keys[e.code];
+    if (!hasPicture || !usage || e.isComposing) return;
+    e.preventDefault();
+    if (held.has(usage)) return;
+    const modifiers = (e.shiftKey << 17) | (e.ctrlKey << 18) | (e.altKey << 19) | (e.metaKey << 20);
+    held.set(usage, modifiers);
+    key(usage, true, modifiers);
+};
+canvas.onkeyup = e => {
+    const usage = keys[e.code];
+    if (held.has(usage)) { key(usage, false, held.get(usage)); held.delete(usage); }
+};
+function release() {
+    for (const [usage, modifiers] of held) key(usage, false, modifiers);
+    for (const button of buttons) pointer(button + "Up");
+    held.clear();
+    buttons.clear();
+}
+canvas.onpointercancel = release;
+canvas.onblur = release;
+window.onblur = release;
