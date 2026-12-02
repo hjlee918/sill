@@ -1,6 +1,8 @@
 # Sill
 
-Any window from your Mac, on your iPhone and iPad.
+Any window from your Mac, on your iPhone, iPad, or MacBook.
+
+This fork adds a Chrome viewer for a MacBook connected through Tailscale. Keep Sill for Mac running on the Mac you want to control. A small program called the **bridge** runs beside it and carries video to Chrome and keyboard and pointer input back to Sill. If an iPad already controls your Mac, keep that installation and pairing. [Set up the Chrome viewer · 한국어 안내 포함](#chrome-on-a-macbook)
 
 Sill shows a window from your Mac, or the whole desktop, on your iPhone or
 iPad. You use it there with touch, a trackpad, a keyboard or Apple Pencil.
@@ -43,7 +45,89 @@ with Use nightly builds on: otherwise the release above is the one to use.
 
 ## Chrome on a MacBook
 
-This fork includes a browser viewer for connecting to Sill for Mac through Tailscale. Run the paired bridge on your Mac mini and open its private HTTPS link in Chrome. See the [browser setup guide](Browser/README.md).
+Run steps 1–5 **on the Mac mini** (or the Mac you want to control). Step 6 takes place **on the MacBook**. You can do the mini's steps at its keyboard or through Apple's Screen Sharing app.
+
+**한국어** · 1–5단계의 명령은 **Mac mini의 터미널**에서 실행하세요. 원격이라면 MacBook에서 Apple 화면 공유로 mini를 조작해도 됩니다. 6단계에서 **MacBook 자체의 Chrome**으로 전환하세요.
+
+### 1. Prepare both Macs · 두 Mac 준비
+
+- **Mac mini:** Open Sill for Mac. Grant Screen Recording and Accessibility and turn on **Sill Settings → Remote Access**. The default remote port is `7455`. Keep the mini awake and unlocked while viewing. [Download Sill for Mac](https://getsill.app/download)
+- **Both Macs:** Connect Tailscale to the same private network (tailnet). On the MacBook, use Chrome with HEVC hardware decoding. The bridge installation needs Git and Python 3.11 or newer on the mini. [Tailscale for macOS](https://tailscale.com/download/mac) · [Python for macOS](https://www.python.org/downloads/macos/)
+
+**한국어** · Mac mini에서 Sill의 화면 기록·손쉬운 사용 권한과 Remote Access를 켜세요. 두 Mac을 같은 Tailscale 네트워크에 연결하고, mini에 Git과 Python 3.11 이상을 준비하세요.
+
+### 2. Install the bridge on the mini · 브리지 설치
+
+For a first install, clone this fork's default branch. The commands use Python 3.13. If `python3` already reports 3.11 or newer, you can use it in place of `python3.13`. If `python3` reports 3.9 but `python3.13 --version` works, use the commands as written.
+
+```sh
+git clone https://github.com/hjlee918/sill.git ~/sill-browser
+cd ~/sill-browser/Browser
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -c 'import aiohttp; print("Bridge ready")'
+```
+
+**한국어** · 처음 설치할 때 위 명령을 순서대로 실행하세요. 마지막에 `Bridge ready`가 표시되면 준비된 것입니다. 이미 이 위치에 설치했다면 같은 폴더를 다시 복제할 필요가 없습니다.
+
+### 3. Pair once · 최초 페어링
+
+In the same Terminal, start the prompt below. Then open **Sill Settings → Devices → Pair iPhone or iPad…** on the mini. Leave the code window open, enter the fresh 12 digits in Terminal, and press Return. Input is hidden. Look for **Paired with Sill.** If your Sill remote port differs from 7455, append `--sill-port YOUR_PORT` here and in step 5.
+
+```sh
+.venv/bin/python bridge.py --pair
+```
+
+**Pairing remotely:** Sill excludes its own windows from the iPad/iPhone stream. In an Apple Screen Sharing session, enable **Show the pairing window to screen sharing** under **Devices** to read the code. Turn it off again after pairing. If the code expires, click **New Code** and retry with the pairing window open.
+
+**한국어** · 위 명령을 먼저 실행한 뒤 mini의 Sill 설정에서 새 12자리 코드를 열어 입력하세요. 코드는 5분 후 만료됩니다. Apple 화면 공유에서 코드가 안 보이면 **Devices → Show the pairing window to screen sharing**을 잠시 켜세요.
+
+### 4. Enable private HTTPS on the mini · Tailscale 주소 만들기
+
+```sh
+tailscale serve --bg --https=8443 http://127.0.0.1:8745
+```
+
+If Terminal says `tailscale: command not found` and Tailscale is installed in Applications, use the app's CLI:
+
+```sh
+/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg --https=8443 http://127.0.0.1:8745
+```
+
+If Serve asks for authorization, open its login link and enable Serve for your tailnet. Copy the HTTPS address printed under **Available within your tailnet**. Run the command again if it hasn't printed an address yet.
+
+**한국어** · Serve 활성화 링크가 나오면 승인하세요. 출력된 본인의 `https://…ts.net:8443` 주소를 다음 단계에 사용합니다.
+
+### 5. Start the bridge on the mini · 브리지 실행
+
+Replace the example hostname with the address from step 4, keeping `:8443` and removing the trailing slash.
+
+```sh
+cd ~/sill-browser/Browser
+.venv/bin/python bridge.py --origin https://mini.example.ts.net:8443
+```
+
+Keep this Terminal running. Copy the **full private link** printed after **Open this private link in Chrome**, including the key after `#`. Anyone who can reach this service on your tailnet and has that link can control the mini. Share this README when helping someone install their own bridge.
+
+**한국어** · 예시 호스트 이름을 자신의 주소로 바꾸세요. 터미널에 출력된 링크는 `#` 뒤의 키까지 복사하고 비공개로 보관하세요. 브리지 터미널은 실행 상태로 두세요.
+
+### 6. Connect in Chrome on the MacBook · MacBook에서 접속
+
+With Tailscale connected, open the full private link in the MacBook's Chrome. Click **Connect**, choose **Desktop** or a window under **Source**, and click the picture for keyboard control. Try typing in TextEdit. For composed text such as Korean, use **Send text**.
+
+Spread two fingers over the picture to zoom around the pointer (up to 5×). Slide two fingers to pan while zoomed, then pinch back to 1× to scroll the remote app. If Chrome reports unsupported HEVC, enable **Chrome Settings → System → Use graphics acceleration when available** and relaunch Chrome. Decoder support depends on the Mac and Chrome build.
+
+**한국어** · MacBook 자체의 Chrome에서 전체 링크를 열고 **Connect → Desktop**을 선택하세요. 화면을 클릭하면 키보드와 마우스로 조작할 수 있습니다. 두 손가락으로 최대 5배까지 확대하고, 확대 중에는 두 손가락을 밀어 이동하세요. 한글 조합 입력은 **Send text**를 사용하세요.
+
+### Reconnect, restart, or stop · 재접속과 종료
+
+| When | What to do |
+| --- | --- |
+| You closed Chrome or restarted the MacBook | Reconnect Tailscale and open the same full private link while the bridge is still running. |
+| You stopped the bridge or restarted the mini | Log in to the mini, open Sill and Tailscale, then run **step 5**. Use the newly printed link. Pairing persists. Check the Serve address with `tailscale serve status`. |
+| You want to stop browser access | Press **Control+C** in the bridge Terminal. To also remove the example Serve endpoint, run `tailscale serve --https=8443 off`. To revoke the bridge's pairing, remove **Sill Browser** in Sill's Devices settings. |
+
+**한국어** · Chrome만 닫았다면 기존 전체 링크로 다시 접속하세요. Mac mini 또는 브리지를 재시작하면 5단계를 실행하고 새 링크를 사용하세요. 재페어링은 필요하지 않습니다. 브리지 종료는 **Control+C**입니다. [Browser controls, limitations, and tests](Browser/README.md)
 
 ## Screenshots
 
