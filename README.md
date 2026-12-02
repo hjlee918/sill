@@ -41,6 +41,10 @@ GitHub, notarized like a release but not supported. Your devices stay paired
 (a nightly uses the release's identity). Sill offers a nightly as an update only
 with Use nightly builds on: otherwise the release above is the one to use.
 
+## Chrome on a MacBook
+
+This fork includes a browser viewer for connecting to Sill for Mac through Tailscale. Run the paired bridge on your Mac mini and open its private HTTPS link in Chrome. See the [browser setup guide](Browser/README.md).
+
 ## Screenshots
 
 These are the iPad screenshots from the App Store; on iPhone and iPhone Duo,

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sill · Mac viewer</title>
+<link rel="stylesheet" href="/style.css">
+<header><strong>Sill</strong><label>Source <select id="sources" disabled></select></label>
+<button id="toggle">Connect</button><output id="status" role="status">Disconnected</output></header>
+<form id="typing"><input id="text" type="text" aria-label="Text to type on the Mac" placeholder="Type text, including Korean" autocomplete="off" maxlength="2048"><button id="type" disabled>Send text</button></form>
+<main><canvas id="picture" tabindex="0" aria-label="Remote Mac. Click for keyboard control."></canvas></main>
+<script type="module" src="/client.js"></script>
+</html>
