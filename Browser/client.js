@@ -8,6 +8,7 @@ const token = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
 let socket, decoder, sets, nalWidth, active, locked, waiting, reason;
 let hasPicture = false;
+let configuration, recoveryTimer;
 const typeButton = document.querySelector("#type");
 document.querySelector("#typing").onsubmit = event => {
     event.preventDefault();
@@ -24,12 +25,18 @@ function send(kind, payload = null) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify([kind, payload]));
 }
 
-function clearPicture() {
+function resetDecoder() {
     if (decoder && decoder.state !== "closed") decoder.close();
     decoder = null;
     waiting = true;
     hasPicture = false;
     typeButton.disabled = true;
+}
+
+function clearPicture() {
+    clearInterval(recoveryTimer);
+    recoveryTimer = null;
+    resetDecoder();
     context.clearRect(0, 0, canvas.width, canvas.height);
 }
 
@@ -57,7 +64,10 @@ function catalog(list) {
 }
 
 function parameters(data) {
-    clearPicture();
+    // Sill sends parameter sets with keyframes, including when the format is unchanged.
+    if (configuration?.length === data.length && configuration.every((byte, i) => byte === data[i])) return;
+    resetDecoder();
+    configuration = data;
     nalWidth = data[0];
     sets = [];
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -74,6 +84,17 @@ function parameters(data) {
 
 function frame(data, key) {
     if (locked || !sets || (waiting && !key)) return;
+    if (decoder && decoder.decodeQueueSize > 8) {
+        release();
+        resetDecoder();
+        if (!key) {
+            if (!recoveryTimer) {
+                send(44);
+                recoveryTimer = setInterval(() => send(44), 2000);
+            }
+            return;
+        }
+    }
     if (!decoder) {
         decoder = new VideoDecoder({
             output(frame) {
@@ -83,17 +104,14 @@ function frame(data, key) {
                 }
                 context.drawImage(frame, 0, 0, canvas.width, canvas.height);
                 frame.close();
+                clearInterval(recoveryTimer);
+                recoveryTimer = null;
                 hasPicture = true;
                 typeButton.disabled = locked;
             },
             error() { fail("HEVC decode failed. Check Chrome hardware acceleration."); }
         });
         decoder.configure({codec: "hev1.1.6.L153.B0", optimizeForLatency: true});
-    }
-    if (decoder.decodeQueueSize > 8) {
-        clearPicture();
-        send(44);
-        return;
     }
     const units = key ? [...sets] : [];
     for (let offset = 0; offset < data.length;) {
@@ -135,6 +153,7 @@ toggle.onclick = async () => {
         active = undefined;
         locked = true;
         sets = null;
+        configuration = null;
         reason = "";
         toggle.textContent = "Disconnect";
         status.textContent = "Connecting…";
