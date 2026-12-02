@@ -35,6 +35,8 @@ Run this companion on the Mac mini alongside Sill for Mac. It pairs as **Sill Br
 
 ## Controls and limits
 
+In Chrome on a MacBook, place the pointer over the picture and pinch the trackpad with two fingers to zoom from 1× to 5× around that point. While zoomed in, slide two fingers to pan. Pinch back to 1× to scroll the remote app again. Zoom affects only this browser.
+
 The viewer supports live HEVC video, source selection, clicking, right-clicking, dragging, scrolling, common physical keys and modifier shortcuts. Chrome and macOS reserve some shortcuts. The browser and native devices share Sill's active source. Audio, clipboard synchronization, mobile gestures and unlocking a locked Mac are outside this version. If the host locks, the viewer clears the picture and waits for unlock. If Chrome reports unsupported HEVC, enable graphics acceleration in Chrome settings and relaunch Chrome. Actual decoder support depends on the Mac and Chrome build.
 
 To disconnect, use **Disconnect**. To stop serving, stop the bridge with Ctrl-C and run `tailscale serve --https=8443 off` if you used the example Serve port. To revoke the bridge's paired identity, remove **Sill Browser** in Sill's Devices settings. Its local certificate, private key, and host pin live in `~/Library/Application Support/Sill Browser`.

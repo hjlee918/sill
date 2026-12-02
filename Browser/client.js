@@ -33,7 +33,23 @@ function resetDecoder() {
     typeButton.disabled = true;
 }
 
+// Translation is in CSS pixels relative to the centered, unscaled picture.
+let zoom = 1, panX = 0, panY = 0;
+function applyZoom() {
+    const bounds = canvas.parentElement.getBoundingClientRect();
+    const baseWidth = canvas.offsetWidth;
+    const baseHeight = canvas.offsetHeight;
+    const limitX = Math.max(0, (baseWidth * zoom - Math.min(baseWidth, bounds.width)) / 2);
+    const limitY = Math.max(0, (baseHeight * zoom - Math.min(baseHeight, bounds.height)) / 2);
+    panX = Math.max(-limitX, Math.min(limitX, panX));
+    panY = Math.max(-limitY, Math.min(limitY, panY));
+    canvas.style.transform = zoom === 1 ? "" : `translate(${panX}px, ${panY}px) scale(${zoom})`;
+}
+
 function clearPicture() {
+    zoom = 1;
+    panX = panY = 0;
+    applyZoom();
     clearInterval(recoveryTimer);
     recoveryTimer = null;
     resetDecoder();
@@ -45,6 +61,7 @@ function viewport() {
     send(9, {width: Math.max(1, area.clientWidth), height: Math.max(1, area.clientHeight), fps: 60});
 }
 new ResizeObserver(viewport).observe(canvas.parentElement);
+new ResizeObserver(applyZoom).observe(canvas);
 
 function catalog(list) {
     const selected = JSON.stringify(list.active);
@@ -209,14 +226,30 @@ canvas.onpointerup = e => {
     const button = e.button === 2 ? "right" : "left";
     if (buttons.delete(button)) pointer(button + "Up");
 };
-canvas.onwheel = e => {
+canvas.addEventListener("wheel", e => {
     if (!hasPicture) return;
     e.preventDefault();
     locate(e);
     const r = canvas.getBoundingClientRect();
     const scale = [1, 16, r.height][e.deltaMode] || 1;
+    if (e.ctrlKey) {
+        // Chrome on macOS delivers a trackpad pinch as a Control-wheel event.
+        const next = Math.max(1, Math.min(5, zoom * Math.exp(-e.deltaY * scale / 100)));
+        const ratio = next / zoom;
+        panX += (1 - ratio) * (e.clientX - r.left - r.width / 2);
+        panY += (1 - ratio) * (e.clientY - r.top - r.height / 2);
+        zoom = next;
+        applyZoom();
+        return;
+    }
+    if (zoom > 1) {
+        panX -= e.deltaX * scale;
+        panY -= e.deltaY * scale;
+        applyZoom();
+        return;
+    }
     send(8, {scroll: {...position, dx: -e.deltaX * scale / r.width, dy: -e.deltaY * scale / r.height}});
-};
+}, {passive: false});
 const keys = {Enter:40, Escape:41, Backspace:42, Tab:43, Space:44, Minus:45, Equal:46,
     BracketLeft:47, BracketRight:48, Backslash:49, Semicolon:51, Quote:52, Backquote:53,
     Comma:54, Period:55, Slash:56, Home:74, PageUp:75, Delete:76, End:77, PageDown:78,
